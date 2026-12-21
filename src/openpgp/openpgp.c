@@ -257,6 +257,15 @@ int load_dek() {
             dek[IV_SIZE + i] ^= otp_key_1[i];
         }
     }
+    {
+        uint32_t dk = 2166136261u;
+        for (int i = 0; i < 32; i++) {
+            dk ^= dek[IV_SIZE + i];
+            dk *= 16777619u;
+        }
+        printf("DEK hash=%08lx pw1=%d pw2=%d pw3=%d pwpiv=%d\n",
+               (unsigned long)dk, has_pw1, has_pw2, has_pw3, has_pwpiv);
+    }
     return PICOKEY_OK;
 }
 
@@ -529,31 +538,52 @@ int store_keys(void *key_ctx, int type, uint16_t key_id, bool use_kek) {
 int load_private_key_rsa(mbedtls_rsa_context *ctx, file_t *fkey, bool use_dek) {
     int key_size = file_get_size(fkey);
     uint8_t kdata[4096 / 8];
+    int r;
+    printf("RSA load size=%d\n", key_size);
     memcpy(kdata, file_get_data(fkey), key_size);
-    if (use_dek && dek_decrypt(kdata, key_size) != 0) {
+    if (use_dek) {
+        r = dek_decrypt(kdata, key_size);
+        printf("RSA dek=%d\n", r);
+        if (r != 0) {
+            return PICOKEY_EXEC_ERROR;
+        }
+    }
+    r = mbedtls_mpi_read_binary(&ctx->P, kdata, key_size / 2);
+    printf("RSA readP=%d\n", r);
+    if (r != 0) {
+        mbedtls_rsa_free(ctx);
+        return PICOKEY_WRONG_DATA;
+    }
+    r = mbedtls_mpi_read_binary(&ctx->Q, kdata + key_size / 2, key_size / 2);
+    printf("RSA readQ=%d\n", r);
+    if (r != 0) {
+        mbedtls_rsa_free(ctx);
+        return PICOKEY_WRONG_DATA;
+    }
+    printf("RSA Pbits=%u Qbits=%u Pcmp1=%d Qcmp1=%d\n",
+           (unsigned)mbedtls_mpi_bitlen(&ctx->P), (unsigned)mbedtls_mpi_bitlen(&ctx->Q),
+           mbedtls_mpi_cmp_int(&ctx->P, 1), mbedtls_mpi_cmp_int(&ctx->Q, 1));
+    r = mbedtls_mpi_lset(&ctx->E, 0x10001);
+    printf("RSA setE=%d\n", r);
+    if (r != 0) {
+        mbedtls_rsa_free(ctx);
         return PICOKEY_EXEC_ERROR;
     }
-    if (mbedtls_mpi_read_binary(&ctx->P, kdata, key_size / 2) != 0) {
+    r = mbedtls_rsa_import(ctx, NULL, &ctx->P, &ctx->Q, NULL, &ctx->E);
+    printf("RSA import=%d Dcmp0=%d\n", r, mbedtls_mpi_cmp_int(&ctx->D, 0));
+    if (r != 0) {
         mbedtls_rsa_free(ctx);
         return PICOKEY_WRONG_DATA;
     }
-    if (mbedtls_mpi_read_binary(&ctx->Q, kdata + key_size / 2, key_size / 2) != 0) {
+    r = mbedtls_rsa_complete(ctx);
+    printf("RSA complete=%d\n", r);
+    if (r != 0) {
         mbedtls_rsa_free(ctx);
         return PICOKEY_WRONG_DATA;
     }
-    if (mbedtls_mpi_lset(&ctx->E, 0x10001) != 0) {
-        mbedtls_rsa_free(ctx);
-        return PICOKEY_EXEC_ERROR;
-    }
-    if (mbedtls_rsa_import(ctx, NULL, &ctx->P, &ctx->Q, NULL, &ctx->E) != 0) {
-        mbedtls_rsa_free(ctx);
-        return PICOKEY_WRONG_DATA;
-    }
-    if (mbedtls_rsa_complete(ctx) != 0) {
-        mbedtls_rsa_free(ctx);
-        return PICOKEY_WRONG_DATA;
-    }
-    if (mbedtls_rsa_check_privkey(ctx) != 0) {
+    r = mbedtls_rsa_check_privkey(ctx);
+    printf("RSA check=%d\n", r);
+    if (r != 0) {
         mbedtls_rsa_free(ctx);
         return PICOKEY_WRONG_DATA;
     }

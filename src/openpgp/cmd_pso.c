@@ -102,7 +102,9 @@ int cmd_pso() {
     if (algo[0] == ALGO_RSA) {
         mbedtls_rsa_context ctx;
         mbedtls_rsa_init(&ctx);
+        printf("PSO RSA P1=%02X P2=%02X nc=%u key_size=%d\n", P1(apdu), P2(apdu), (unsigned)apdu.nc, key_size);
         r = load_private_key_rsa(&ctx, ef, true);
+        printf("PSO RSA load r=%d\n", r);
         if (r != PICOKEY_OK) {
             mbedtls_rsa_free(&ctx);
             return SW_EXEC_ERROR();
@@ -130,6 +132,7 @@ int cmd_pso() {
                                           apdu.data + 1,
                                           res_APDU,
                                           key_size);
+            printf("PSO RSA decrypt r=%d olen=%u\n", r, (unsigned)olen);
             mbedtls_rsa_free(&ctx);
             if (r != 0) {
                 return SW_EXEC_ERROR();
